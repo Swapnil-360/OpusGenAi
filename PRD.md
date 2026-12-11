@@ -55,7 +55,7 @@ Status legend: 🟢 Live & real · 🟡 Partial/known gap · 🔴 Not started
 | Per-user profile (name, avatar, credits, plan) | 🟢 | `profiles` table |
 | Generation history | 🟢 | Server-rendered (`/api/history`, avoids a client-side session-refresh stall on fresh login) — images and videos, full-size lightbox, download, "Submit to Gallery" |
 | Admin dashboard | 🟢 | `/adminopusgenai` — Overview (real user/generation/fal-billing stats), Messages (site banner), Feedback, Users (plan/credit management), Templates (full CRUD incl. video-template image slots + preview clips), Hero (landing hero photo config), Gallery (review queue + manual add) |
-| Maintenance mode | 🟢 | Vercel Edge Config kill-switch, checked in middleware before any Supabase call so it survives a Supabase outage too |
+| Maintenance mode | 🟢 | Admin dashboard switch stored as `site_settings.maintenance_mode`, read by middleware on every request (fails open). Visitors get a 503 maintenance page (JSON for APIs); admins keep full access. Sign-in routes, `/api/admin` and payment webhooks stay open |
 | Bot protection | 🟢 | Vercel BotID on every credit-spending route |
 | Error monitoring | 🟢 | Sentry (`@sentry/nextjs`), tunneled through `/monitoring` to keep CSP `connect-src` limited to `'self'` |
 | Read caching | 🟢 | See §8 |
@@ -67,7 +67,7 @@ Status legend: 🟢 Live & real · 🟡 Partial/known gap · 🔴 Not started
 - **AI inference:** fal.ai — `flux/schnell` (free text-to-image), `gemini-25-flash-image/edit` + `nano-banana-2/edit` (product-preserving image edit, HD/Ultra), `seedance-2.0/mini/image-to-video`, `wan-25-preview/image-to-video`, `seedance-2.5/image-to-video`, `seedance-2.0/fast/reference-to-video` (multi-image video), `openrouter/router` vision model (prompt enhancement/description)
 - **Client-side bg removal:** `@imgly/background-removal` v1.4.5, WASM, model files served from `unpkg.com` (used by the standalone Remove Background tool)
 - **Hosting:** Vercel, GitHub-connected (`Swapnil-360/OpusGenAi`), Production Branch = `master`
-- **Middleware:** protects `/generate`, `/studio`, `/history`, `/account`, `/templates` (the authenticated browse page — distinct from the public landing sections), `/adminopusgenai`; maintenance-mode allowlist covers the admin panel, login, legal pages, and `/gallery` (informational, not "processing" anything)
+- **Middleware:** protects `/generate`, `/studio`, `/history`, `/account`, `/templates` (the authenticated browse page — distinct from the public landing sections), `/adminopusgenai`; global maintenance mode (see §5)
 
 ## 7. Data Model
 
@@ -78,7 +78,7 @@ Status legend: 🟢 Live & real · 🟡 Partial/known gap · 🔴 Not started
 - **`credit_transactions`** — `user_id`, `amount`, `type`, `description` — append-only ledger
 - **`templates`** — `id`, `name`, `template_type` (`production`/`universal`/`campaign`/`video`), `category`, `description`, `tags[]`, `prompt` (service-role only — revoked from `anon`/`authenticated`), `image_slot_labels[]` (fixed/required extra reference-photo slots for multi-image video templates), `image_slots_optional` (bool — optional/unstructured extra photos instead of fixed slots), `cover_image_url`, `preview_video_url`, `accent_color`, `is_pro`, `sort_order`
 - **`gallery_items`** — `id`, `generation_id`, `media_type`, `media_url`, `cover_image_url`, `caption`, `submitted_by`, `source` (`user_submitted`/`admin_added`), `status` (`pending`/`approved`/`rejected`), `reviewed_by`, `sort_order`, `created_at`, `approved_at`. RLS: public read of `status='approved'` only; every write is service-role
-- **`site_settings`** — keyed jsonb rows (`hero_images`, `site_banner`) for admin-configured landing-page content
+- **`site_settings`** — keyed jsonb rows (`hero_images`, `site_banner`, `maintenance_mode`) for admin-configured site settings
 - **RPC `decrement_credits(uid, amount)`** — `SECURITY DEFINER`, floors at 0, **execute revoked from `anon`/`authenticated`** (see §9 — this was a real, fixed exploit)
 - **Storage buckets:** `generated-images`, `user-uploads` (private), `template-previews`, `template-videos`, `hero-images`, `gallery-uploads` (public)
 

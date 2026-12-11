@@ -58,6 +58,7 @@ import { type Plan } from "@/lib/plans";
 import { createClient } from "@/lib/supabase/client";
 import { signOutUser } from "@/lib/auth-signout";
 import { toast } from "sonner";
+import { MaintenanceToggle } from "@/components/admin/MaintenanceToggle";
 
 type Feedback = {
   id: string;
@@ -292,7 +293,7 @@ function StatCard({ icon: Icon, label, value, sub, color = T.red }:
 // ─── BANNER MODE CONFIG ───────────────────────────────────────────────────────
 const BANNER_MODES: { mode: BannerMode; label: string; icon: React.ElementType; color: string; preview: string }[] = [
   { mode: "normal", label: "Normal", icon: Check, color: T.green, preview: "No banner shown" },
-  { mode: "maintenance", label: "Maintenance", icon: Wrench, color: T.yellow, preview: "Site is temporarily under maintenance. We'll be back shortly." },
+  { mode: "maintenance", label: "Maintenance notice", icon: Wrench, color: T.yellow, preview: "Site is temporarily under maintenance. We'll be back shortly." },
   { mode: "coming_soon", label: "Coming Soon", icon: Clock, color: T.blue, preview: "An exciting new update is coming soon — stay tuned!" },
   { mode: "new_version", label: "New Version", icon: Sparkles, color: "#a78bfa", preview: "Version {version} is live — see what's new." },
   { mode: "custom", label: "Custom", icon: Pencil, color: T.red, preview: "Write your own message below." },
@@ -569,9 +570,7 @@ export default function AdminPage() {
 
   // ── banner save ──────────────────────────────────────────────────────────────
   // Writes to the shared site_settings row (real for every visitor, not just
-  // this browser) and, when mode is "maintenance", flips the Edge Config flag
-  // middleware.ts checks on every request — the actual site-lock, not just
-  // a banner announcing one.
+  // this browser). Announcement only; the site lock is MaintenanceToggle.
   const saveBanner = useCallback(async () => {
     try {
       const res = await fetch("/api/admin/site-banner", {
@@ -582,10 +581,6 @@ export default function AdminPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(data.error || "Failed to save banner.");
-        return;
-      }
-      if (data.maintenanceSwitch === false) {
-        toast.error(`Banner saved, but the maintenance lock did not switch: ${data.error}`);
         return;
       }
       setBannerSaved(true);
@@ -937,6 +932,8 @@ export default function AdminPage() {
           <h1 className="text-2xl font-black" style={{ color: T.text }}>Control Panel</h1>
           <p className="text-sm mt-1" style={{ color: T.muted }}>Manage your platform settings and monitor activity.</p>
         </div>
+
+        <MaintenanceToggle />
 
         {/* ── Tab bar ────────────────────────────────────────────────────── */}
         <div className="flex items-center gap-1 mb-8 p-1 rounded-2xl w-fit max-w-full overflow-x-auto no-scrollbar"

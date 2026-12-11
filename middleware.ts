@@ -1,64 +1,21 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { get as getEdgeConfig } from "@vercel/edge-config";
 import { ADMIN_EMAILS } from "@/lib/admin-config";
+import {
+  MAINTENANCE_HTML,
+  MAINTENANCE_MESSAGE,
+  isMaintenanceExempt,
+  isMaintenanceOn,
+} from "@/lib/maintenance";
 
-// Path PREFIXES that stay reachable during a maintenance-mode outage: the
-// admin panel (so an admin can turn it back off), the login flow that gets
-// them there, and the static legal pages (informational, not "processing"
-// anything — no reason to hide them during an incident). Everything else —
-// every dashboard route, every tool, every API except /api/admin — gets the
-// maintenance response. Checked before any Supabase call: the switch must
-// keep working even if Supabase itself is what's down.
-const MAINTENANCE_ALLOWED_PREFIXES = [
-  "/adminopusgenai",
-  "/api/admin",
-  "/api/webhooks", // payment webhooks must survive maintenance mode
-  "/login",
-  "/auth/callback",
-  "/mfa-challenge", // admin recovery must survive 2FA step-up too
-  "/privacy",
-  "/terms",
-  "/cookie-policy",
-  "/refund",
-  "/gallery", // showcase page — informational, not "processing" anything
-];
-
-// The landing page ("/") is the one bare-root exception — checked separately
-// since every path starts with "/", so it can't just join the prefix list
-// above without accidentally allowing everything through.
-function isAllowedDuringMaintenance(path: string): boolean {
-  return (
-    path === "/" || MAINTENANCE_ALLOWED_PREFIXES.some((p) => path.startsWith(p))
-  );
-}
-
-const MAINTENANCE_HTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>OpusGen AI — Down for maintenance</title>
-</head>
-<body style="margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:#0f0404; color:rgba(255,255,255,0.9); font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-  <div style="text-align:center; padding:24px; max-width:420px;">
-    <img src="https://www.opusgenai.com/logo/OpusGen%20Ai(Orange).png" alt="OpusGen AI" width="150" style="display:block; margin:0 auto 28px; max-width:150px; height:auto;">
-    <h1 style="margin:0 0 10px; font-size:20px; font-weight:800;">We&#39;ll be back shortly</h1>
-    <p style="margin:0; font-size:14px; line-height:1.6; color:rgba(255,255,255,0.55);">
-      OpusGen AI is temporarily down for maintenance. We&#39;re working on it — check back in a few minutes.
-    </p>
-  </div>
-</body>
-</html>`;
-
-function maintenanceResponse() {
+function maintenanceResponse(path: string) {
+  const headers = { "Retry-After": "1800", "Cache-Control": "no-store" };
+  if (path.startsWith("/api/")) {
+    return NextResponse.json({ error: MAINTENANCE_MESSAGE }, { status: 503, headers });
+  }
   return new NextResponse(MAINTENANCE_HTML, {
     status: 503,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Retry-After": "1800",
-      "Cache-Control": "no-store",
-    },
+    headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
   });
 }
 
@@ -78,17 +35,8 @@ const AUTH_PATHS = ["/login", "/signup"];
 const MFA_CHALLENGE_PATH = "/mfa-challenge";
 
 export async function middleware(request: NextRequest) {
-  const { pathname: requestPath } = request.nextUrl;
-  if (!isAllowedDuringMaintenance(requestPath)) {
-    let underMaintenance = false;
-    try {
-      underMaintenance = (await getEdgeConfig<boolean>("maintenance")) === true;
-    } catch {
-      // Edge Config unreachable — fail open rather than taking the whole
-      // site down over a flag-store hiccup unrelated to the app itself.
-    }
-    if (underMaintenance) return maintenanceResponse();
-  }
+  const underMaintenance =
+    !isMaintenanceExempt(request.nextUrl.pathname) && (await isMaintenanceOn());
 
   let supabaseResponse = NextResponse.next({ request });
 
@@ -135,12 +83,24 @@ export async function middleware(request: NextRequest) {
 
   const isDev = process.env.NODE_ENV === "development";
 
+  const email = user?.email?.toLowerCase();
+  const isAdmin =
+    !!email && (ADMIN_EMAILS as readonly string[]).includes(email);
+
+  // Admins keep the whole site during maintenance, so they can verify a fix
+  // before switching it off.
+  if (underMaintenance && !isAdmin) {
+    const res = maintenanceResponse(pathname);
+    // Keep any session cookies getUser() just refreshed.
+    supabaseResponse.cookies
+      .getAll()
+      .forEach((cookie) => res.cookies.set(cookie));
+    return res;
+  }
+
   // Admin routes are never bypassed in dev, and require the verified session
   // email (not a client-supplied one) to be on the server-only allowlist.
   if (isAdminPath) {
-    const email = user?.email?.toLowerCase();
-    const isAdmin =
-      !!email && (ADMIN_EMAILS as readonly string[]).includes(email);
     if (!isAdmin) {
       if (pathname.startsWith("/api/")) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
